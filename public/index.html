@@ -1,0 +1,202 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>RPS Online — Local (Socket.IO)</title>
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#eef7ff}
+    .card{background:#fff;padding:18px;border-radius:12px;box-shadow:0 10px 30px rgba(2,6,23,.08);width:520px;max-width:96%}
+    .row{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+    button{padding:10px 14px;border-radius:10px;border:0;background:#0b75c9;color:white;font-weight:700;cursor:pointer}
+    button.ghost{background:transparent;color:#0b75c9;border:1px solid #cbd5e1}
+    .choices{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+    .choice{padding:12px;border-radius:10px;border:2px solid #e6eef9;background:#fff;cursor:pointer;font-weight:700}
+    .status{padding:10px;border-radius:10px;background:#f1f5f9;margin-top:10px}
+    .score{display:flex;gap:12px;justify-content:space-between;margin-top:12px}
+    .mono{font-family:monospace}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <h2 style="margin:0">Rock · Paper · Scissors</h2>
+      <small class="mono">First to 5</small>
+    </div>
+
+    <div class="row">
+      <input id="roomInput" placeholder="Room code (or leave blank to create)" style="flex:1;padding:8px;border-radius:8px;border:1px solid #d1d5db" />
+      <button id="createBtn">Create</button>
+      <button id="joinBtn" class="ghost">Join</button>
+    </div>
+
+    <div id="youAre" class="row" style="font-weight:700;color:#334155"></div>
+
+    <div class="score">
+      <div>You: <span id="myScore">0</span></div>
+      <div>Opponent: <span id="theirScore">0</span></div>
+    </div>
+
+    <div id="status" class="status">Create or join a room to start.</div>
+
+    <div class="choices" style="margin-top:12px">
+      <button class="choice" data-move="Rock">🪨 Rock</button>
+      <button class="choice" data-move="Paper">✋ Paper</button>
+      <button class="choice" data-move="Scissors">✂️ Scissors</button>
+    </div>
+
+    <div style="display:flex;gap:8px;margin-top:12px">
+      <button id="resetBtn" class="ghost">Reset</button>
+      <button id="shareBtn" class="ghost">Share link</button>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const socket = io();
+
+    const roomInput = document.getElementById('roomInput');
+    const createBtn = document.getElementById('createBtn');
+    const joinBtn = document.getElementById('joinBtn');
+    const choices = document.querySelectorAll('.choice');
+    const statusEl = document.getElementById('status');
+    const youAre = document.getElementById('youAre');
+    const myScoreEl = document.getElementById('myScore');
+    const theirScoreEl = document.getElementById('theirScore');
+    const resetBtn = document.getElementById('resetBtn');
+    const shareBtn = document.getElementById('shareBtn');
+
+    let myRole = null;
+    let currentRoom = null;
+
+    function setStatus(t) { statusEl.textContent = t; }
+    function setRole(role, room) {
+      myRole = role;
+      currentRoom = room;
+      youAre.textContent = `Room ${room} · You are ${role === 'p1' ? 'Player 1' : 'Player 2'}`;
+    }
+
+    createBtn.onclick = () => {
+      socket.emit('createRoom', null, (res) => {
+        if (res && res.ok) {
+          setRole('p1', res.room);
+          setStatus('Room created. Wait for opponent to join.');
+          disableChoices(true);
+        } else {
+          setStatus('Could not create room.');
+        }
+      });
+    };
+
+    joinBtn.onclick = () => {
+      const code = roomInput.value.trim().toUpperCase();
+      if (!code) return alert('Enter room code to join.');
+      socket.emit('joinRoom', code, (res) => {
+        if (!res) { setStatus('No response'); return; }
+        if (!res.ok) { alert(res.err); return; }
+        setRole('p2', code);
+        setStatus('Joined. Make your move!');
+        disableChoices(false);
+      });
+    };
+
+    socket.on('roomJoined', ({ room, role }) => {
+      setRole(role, room);
+      if (role === 'p1') {
+        setStatus('Room created. Please share code with your friend.');
+        disableChoices(true);
+      } else {
+        setStatus('Joined room. Make your move!');
+        disableChoices(false);
+      }
+    });
+
+    socket.on('playerJoined', (info) => {
+      setStatus('Player 2 has joined. Make your move!');
+      disableChoices(false);
+    });
+
+    socket.on('opponentPicked', () => {
+      setStatus('Opponent has picked. Your turn!');
+    });
+
+    socket.on('roundResult', ({ moves, winner, scores }) => {
+      const me = myRole === 'p1' ? moves.p1 : moves.p2;
+      const them = myRole === 'p1' ? moves.p2 : moves.p1;
+      if (winner === 'draw') {
+        setStatus(`Draw — You: ${me} · Opponent: ${them}`);
+      } else {
+        const youWon = (winner === myRole);
+        setStatus(youWon ? `🎉 You win the round! You: ${me} · Opponent: ${them}` : `Opponent wins round. You: ${me} · Opponent: ${them}`);
+      }
+      const myScore = myRole === 'p1' ? scores.p1 : scores.p2;
+      const theirScore = myRole === 'p1' ? scores.p2 : scores.p1;
+      myScoreEl.textContent = myScore;
+      theirScoreEl.textContent = theirScore;
+    });
+
+    socket.on('updateState', ({ scores }) => {
+      if (!myRole) return;
+      const myScore = myRole === 'p1' ? scores.p1 : scores.p2;
+      const theirScore = myRole === 'p1' ? scores.p2 : scores.p1;
+      myScoreEl.textContent = myScore;
+      theirScoreEl.textContent = theirScore;
+    });
+
+    socket.on('matchOver', ({ winner, scores }) => {
+      const youWon = winner === myRole;
+      setStatus(youWon ? '🏆 You won the match!' : '💻 Opponent won the match.');
+      disableChoices(true);
+    });
+
+    socket.on('matchReset', ({ scores }) => {
+      setStatus('Match reset. Make your move!');
+      disableChoices(false);
+      myScoreEl.textContent = myRole ? (myRole==='p1'?scores.p1:scores.p2) : 0;
+      theirScoreEl.textContent = myRole ? (myRole==='p1'?scores.p2:scores.p1) : 0;
+    });
+
+    socket.on('playerLeft', () => {
+      setStatus('Player left. Room closed.');
+      disableChoices(true);
+    });
+
+    socket.on('disconnect', () => {
+      setStatus('Disconnected from server.');
+      disableChoices(true);
+    });
+
+    choices.forEach(btn => {
+      btn.onclick = () => {
+        const move = btn.dataset.move;
+        if (!currentRoom) return alert('Join or create a room first.');
+        disableChoices(true);
+        setStatus('You picked. Waiting for opponent...');
+        socket.emit('pick', { room: currentRoom, move }, (resp) => {});
+      };
+    });
+
+    resetBtn.onclick = () => {
+      if (!currentRoom) return;
+      socket.emit('resetMatch', currentRoom);
+    };
+
+    shareBtn.onclick = () => {
+      if (!currentRoom) return alert('Create or join a room first.');
+      const url = location.origin + '?room=' + currentRoom;
+      navigator.clipboard?.writeText(url).then(()=>alert('Link copied to clipboard!'));
+    };
+
+    const params = new URLSearchParams(location.search);
+    const pre = params.get('room');
+    if (pre) {
+      roomInput.value = pre;
+    }
+
+    function disableChoices(flag) {
+      choices.forEach(c => c.disabled = flag);
+    }
+    disableChoices(true);
+  </script>
+</body>
+</html>
